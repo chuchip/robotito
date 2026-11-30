@@ -94,9 +94,10 @@ export class ConversationComponent implements AfterViewInit, OnDestroy {
   private ttsTexts: string[] = []
   ttsStart=false
   // ----- TTS dispatch throttling / cancellation -----
-  // Keep at most TTS_MAX_CONCURRENT requests in flight against the backend
-  // at the same time. Extra dispatches wait in ttsRequest() for a slot.
-  private readonly TTS_MAX_CONCURRENT = 3
+  // Keep at most 1 TTS request in flight against the backend at a time.
+  // The next chunk is requested only after the current one returns, allowing
+  // the next request to download while the previous one is playing audio.
+  private readonly TTS_MAX_CONCURRENT = 1
   private ttsActiveCount = 0
   // Set to true by stopAudio() (ESC) so any queued TTS dispatch bails out
   // before hitting the network. Reset at the start of each new sendData()
@@ -478,6 +479,7 @@ export class ConversationComponent implements AfterViewInit, OnDestroy {
         // hence the running buffer.
         let inVerdict = false
         let verdictBuffer = ''
+        let inSpanishTag = false
         while (true) {          
           const { done, value } = await reader.read();
           if (done) break;
@@ -501,42 +503,93 @@ export class ConversationComponent implements AfterViewInit, OnDestroy {
             }
           }
           this.responseMessage+= displayChunk;
-          pFin=this.findNextPunctuation(this.responseMessage,pIni)          
-          if (pFin!=-1) {
-            txt+=this.responseMessage.substring(pIni,pFin+1)
-            if (txt.length>200){            
-              setTimeout(() => this.scrollToBottom(), 0)  
-              if (this.swTalkResponse && !this.ttsAbort) {
-                const cleanText=this.back.cleanText(txt)
-                // Throttled dispatch: ttsRequest will wait for a free slot
-                // (max TTS_MAX_CONCURRENT in flight) before hitting the
-                // backend, and reject early if ESC was pressed.
-                this.ttsArray.push(this.ttsRequest(cleanText))
-                this.ttsTexts.push(cleanText)
-                if (swStart)
-                {
-                  this.ttsStart=true                
-                  swStart=false
-                  this.ttsWait()         
+
+          while (true) {
+            const tail = this.responseMessage.substring(pIni);
+            if (this.persistence.swSpanishVoice && /<(?:\/?(?:s(?:p)?)?)?$/i.test(tail) && tail.search(/<\/?sp>/i) === -1) {
+              break;
+            }
+
+            if (this.persistence.swSpanishVoice && !inSpanishTag) {
+              const spMatch = /<sp>/i.exec(tail);
+              const spRelIdx = spMatch ? spMatch.index : -1;
+              const spIdx = spRelIdx !== -1 ? pIni + spRelIdx : -1;
+              const punctIdx = this.findNextPunctuation(this.responseMessage, pIni);
+
+              if (spIdx !== -1 && (punctIdx === -1 || spIdx < punctIdx)) {
+                txt += this.responseMessage.substring(pIni, spIdx);
+                if (txt.trim().length > 0) {
+                  swStart = this.dispatchStreamingChunk(txt, this.selectVoice, swStart);
+                  txt = '';
                 }
+                inSpanishTag = true;
+                pIni = spIdx + 4;
+                continue;
               }
-              txt=""
+
+              if (punctIdx !== -1) {
+                txt += this.responseMessage.substring(pIni, punctIdx + 1);
+                if (txt.length > 200) {
+                  swStart = this.dispatchStreamingChunk(txt, this.selectVoice, swStart);
+                  txt = '';
+                }
+                pIni = punctIdx + 1;
+                continue;
+              }
+
+              break;
+            } else if (this.persistence.swSpanishVoice && inSpanishTag) {
+              const closeMatch = /<\/sp>/i.exec(tail);
+              const closeRelIdx = closeMatch ? closeMatch.index : -1;
+              const closeSpIdx = closeRelIdx !== -1 ? pIni + closeRelIdx : -1;
+              const punctIdx = this.findNextPunctuation(this.responseMessage, pIni);
+
+              if (closeSpIdx !== -1 && (punctIdx === -1 || closeSpIdx < punctIdx)) {
+                txt += this.responseMessage.substring(pIni, closeSpIdx);
+                if (txt.trim().length > 0) {
+                  swStart = this.dispatchStreamingChunk(txt, this.getSpanishVoice(), swStart);
+                  txt = '';
+                }
+                inSpanishTag = false;
+                pIni = closeSpIdx + 5;
+                continue;
+              }
+
+              if (punctIdx !== -1) {
+                txt += this.responseMessage.substring(pIni, punctIdx + 1);
+                if (txt.length > 200) {
+                  swStart = this.dispatchStreamingChunk(txt, this.getSpanishVoice(), swStart);
+                  txt = '';
+                }
+                pIni = punctIdx + 1;
+                continue;
+              }
+
+              break;
+            } else {
+              // Standard single-voice streaming (swSpanishVoice disabled)
+              const punctIdx = this.findNextPunctuation(this.responseMessage, pIni);
+              if (punctIdx !== -1) {
+                txt += this.responseMessage.substring(pIni, punctIdx + 1);
+                if (txt.length > 200) {
+                  swStart = this.dispatchStreamingChunk(txt, this.selectVoice, swStart);
+                  txt = '';
+                }
+                pIni = punctIdx + 1;
+                continue;
+              }
+              break;
             }
-            pIni=pFin+1
-          }          
+          }
         }
-        if (this.responseMessage.length>pFin) {              
-          txt+=this.responseMessage.substring(pIni)
-          const cleanText=this.back.cleanText(txt)
-          if (cleanText.length>0 && this.swTalkResponse && !this.ttsAbort) {        
-            this.ttsArray.push(this.ttsRequest(cleanText))
-            this.ttsTexts.push(cleanText)
-            if (swStart)
-            {
-              this.ttsStart=true
-              swStart=false
-              this.ttsWait()         
-            }
+        if (this.responseMessage.length > pIni) {              
+          txt += this.responseMessage.substring(pIni);
+        }
+        if (txt.trim().length > 0) {
+          const fallbackVoice = inSpanishTag ? this.getSpanishVoice() : this.selectVoice;
+          const segments = this.splitByLanguage(txt, fallbackVoice);
+          for (const seg of segments) {
+            swStart = this.dispatchStreamingChunk(seg.text, seg.voice, swStart);
           }
         }
         this.ttsStart=false
@@ -620,12 +673,9 @@ export class ConversationComponent implements AfterViewInit, OnDestroy {
       this.speakAloud(this.selectedText,voice);
       return;
     }
-    const cleanText=this.back.cleanText( this.chatHistory[i].msgClean)
+    const rawText = this.chatHistory[i].msgClean;
     this.xPos=event.clientX
     this.yPos=event.clientY
-    let pIni=0;
-    let pFin=0
-    let txt=""
     let swStart=true
     this.isPlayingSound=true
     this.spokenText=''
@@ -633,42 +683,51 @@ export class ConversationComponent implements AfterViewInit, OnDestroy {
     this.ttsTexts.length=0
     this.ttsAbort=false
     
-    while (pFin!=-1 && pFin<cleanText.length) {
-    
-      pFin=this.findNextPunctuation(cleanText,pIni)
-      if (pFin!=-1) {
-        txt+=cleanText.substring(pIni,pFin+1)
-        
-        if (txt.length>150 && !this.ttsAbort){                      
-          // Throttled dispatch (max TTS_MAX_CONCURRENT in flight, ESC-aware).
-          this.ttsArray.push(this.ttsRequest(txt,voice))
-          this.ttsTexts.push(txt)
-          txt=""
-          if (swStart)
-          {
-            this.ttsStart=true
-            swStart=false
-            this.ttsWait()         
+    const segments = this.splitByLanguage(rawText, voice);
+    for (const segment of segments) {
+      const segText = segment.text;
+      const segVoice = segment.voice;
+      let pIni = 0;
+      let pFin = 0;
+      let txt = "";
+
+      while (pFin != -1 && pFin < segText.length) {
+        pFin = this.findNextPunctuation(segText, pIni);
+        if (pFin != -1) {
+          txt += segText.substring(pIni, pFin + 1);
+          if (txt.length > 150 && !this.ttsAbort) {
+            const clean = this.back.cleanText(txt);
+            if (clean.length > 0) {
+              this.ttsArray.push(this.ttsRequest(clean, segVoice));
+              this.ttsTexts.push(clean);
+              if (swStart) {
+                this.ttsStart = true;
+                swStart = false;
+                this.ttsWait();
+              }
+            }
+            txt = "";
           }
+          pIni = pFin + 1;
         }
-        pIni=pFin+1
-      }    
-    }
-    if (this.responseMessage.length>pFin) {              
-      txt+=cleanText.substring(pIni)
-      if (txt.length>0 && !this.ttsAbort) {        
-        this.ttsArray.push(this.ttsRequest(txt,voice))
-        this.ttsTexts.push(txt)
-        if (swStart)
-        {
-          this.ttsStart=true
-          swStart=false
-          this.ttsWait()         
+      }
+      if (segText.length > pIni) {
+        txt += segText.substring(pIni);
+      }
+      if (txt.trim().length > 0 && !this.ttsAbort) {
+        const clean = this.back.cleanText(txt);
+        if (clean.length > 0) {
+          this.ttsArray.push(this.ttsRequest(clean, segVoice));
+          this.ttsTexts.push(clean);
+          if (swStart) {
+            this.ttsStart = true;
+            swStart = false;
+            this.ttsWait();
+          }
         }
       }
     }
     this.ttsStart=false
-  
   }
   async sleep(ms: number) {
     return new Promise(resolve => setTimeout(resolve, ms));
@@ -752,6 +811,108 @@ export class ConversationComponent implements AfterViewInit, OnDestroy {
     this.isPlayingSound=false
     console.log("out ttsWait. ")
   }
+  getSpanishVoice(): string {
+    // 1. If human_voice is set and is a Spanish voice, prefer it
+    if (this.human_voice && this.isSpanishVoice(this.human_voice)) {
+      return this.human_voice;
+    }
+    // 2. If selectVoice is already a Spanish voice, use it
+    if (this.selectVoice && this.isSpanishVoice(this.selectVoice)) {
+      return this.selectVoice;
+    }
+    // 3. Match by gender from available Spanish voice options
+    const currentOpt = this.voiceOptions.find(v => v.label === this.selectVoice);
+    const currentGender = currentOpt?.gender?.toLowerCase();
+    const spanishVoices = this.voiceOptions.filter(v =>
+      v.language?.toLowerCase().startsWith('es') ||
+      v.label?.toLowerCase().startsWith('es-') ||
+      (v.label?.startsWith('e') && (v.language?.toLowerCase() === 'es-es' || v.language?.toLowerCase() === 'es'))
+    );
+    if (spanishVoices.length > 0) {
+      if (currentGender) {
+        const matchingGender = spanishVoices.find(v => v.gender?.toLowerCase() === currentGender);
+        if (matchingGender) return matchingGender.label;
+      }
+      return spanishVoices[0].label;
+    }
+    // Fallback defaults
+    if (this.selectVoice.startsWith('es-') || this.selectVoice.startsWith('ef_') || this.selectVoice.startsWith('em_')) {
+      return this.selectVoice;
+    }
+    if (this.selectVoice.startsWith('af_') || this.selectVoice.startsWith('am_') || this.selectVoice.startsWith('bf_') || this.selectVoice.startsWith('bm_')) {
+      return 'ef_dora';
+    }
+    return 'es-ES-Standard-A';
+  }
+
+  isSpanishVoice(voiceName: string): boolean {
+    if (!voiceName) return false;
+    const opt = this.voiceOptions.find(v => v.label === voiceName);
+    if (opt) {
+      return opt.language?.toLowerCase().startsWith('es') || opt.language?.toLowerCase() === 'es-es';
+    }
+    return voiceName.toLowerCase().startsWith('es-') || voiceName.startsWith('ef_') || voiceName.startsWith('em_');
+  }
+
+  splitByLanguage(rawText: string, defaultVoice: string = ''): { text: string; voice: string }[] {
+    const voice = defaultVoice || this.selectVoice;
+    if (!this.persistence.swSpanishVoice) {
+      return [{ text: rawText, voice: voice }];
+    }
+    const spanishVoice = this.getSpanishVoice();
+    const segments: { text: string; voice: string }[] = [];
+
+    const regex = /<SP>([\s\S]*?)<\/SP>/gi;
+    let lastIndex = 0;
+    let match: RegExpExecArray | null;
+
+    while ((match = regex.exec(rawText)) !== null) {
+      const before = rawText.substring(lastIndex, match.index);
+      if (before.trim().length > 0) {
+        segments.push({ text: before, voice: voice });
+      }
+      const spanishText = match[1];
+      if (spanishText.trim().length > 0) {
+        segments.push({ text: spanishText, voice: spanishVoice });
+      }
+      lastIndex = regex.lastIndex;
+    }
+
+    const remaining = rawText.substring(lastIndex);
+    if (remaining.trim().length > 0) {
+      const unclosedIdx = remaining.search(/<SP>/i);
+      if (unclosedIdx !== -1) {
+        const before = remaining.substring(0, unclosedIdx);
+        if (before.trim().length > 0) {
+          segments.push({ text: before, voice: voice });
+        }
+        const after = remaining.substring(unclosedIdx + 4);
+        if (after.trim().length > 0) {
+          segments.push({ text: after, voice: spanishVoice });
+        }
+      } else {
+        segments.push({ text: remaining, voice: voice });
+      }
+    }
+
+    return segments;
+  }
+
+  private dispatchStreamingChunk(text: string, voice: string, isStart: boolean): boolean {
+    const cleanText = this.back.cleanText(text);
+    if (cleanText.length > 0 && this.swTalkResponse && !this.ttsAbort) {
+      setTimeout(() => this.scrollToBottom(), 0);
+      this.ttsArray.push(this.ttsRequest(cleanText, voice));
+      this.ttsTexts.push(cleanText);
+      if (isStart) {
+        this.ttsStart = true;
+        this.ttsWait();
+        return false;
+      }
+    }
+    return isStart;
+  }
+
   findNextPunctuation(text: string, startIndex: number): number {
     // Split on real sentence/clause boundaries ( ?, !, :, ,)
     // so each TTS chunk is a natural piece of speech. The 200/150-char
@@ -763,12 +924,16 @@ export class ConversationComponent implements AfterViewInit, OnDestroy {
   }
 
   toHtml(txt: string,type:string=""){
+    // Convert <SP>...</SP> tags to styled spans. Also handle unclosed <SP> during streaming.
+    let converted = txt.replace(/<sp>([\s\S]*?)<\/sp>/gi, '<span class="spanish-text" lang="es">$1</span>');
+    converted = converted.replace(/<sp>([\s\S]*?)$/gi, '<span class="spanish-text" lang="es">$1</span>');
+
     if (type!="R")
     {
-      return "<p>"+txt.replace(/\n/g, '<br>')+"</p>";
+      return "<p>"+converted.replace(/\n/g, '<br>')+"</p>";
     }
-    const txt1=   marked(txt);    
-    return txt1
+    const txt1 = marked(converted);
+    return txt1;
   }
   scrollToBottom() {
     if (this.conversationElement) {
@@ -782,18 +947,45 @@ export class ConversationComponent implements AfterViewInit, OnDestroy {
       voice=this.selectVoice
     }    
     if (inputText.trim()!='') {      
-      // Cache key is (text, voice). Replaying with the same text but a
-      // different voice (e.g. F4 then Shift+F4) was wrongly hitting the
-      // cache and replaying the previous voice's audio.
-      if (this.textSpeakAloud!=inputText || this.voiceSpeakAloud!=voice) {
-        this.textSpeakAloud=inputText
+      if (this.persistence.swSpanishVoice && /<sp>/i.test(inputText)) {
+        const segments = this.splitByLanguage(inputText, voice);
+        if (segments.length > 1) {
+          this.isPlayingSound = true;
+          this.spokenText = '';
+          this.ttsArray.length = 0;
+          this.ttsTexts.length = 0;
+          this.ttsAbort = false;
+          let swStart = true;
+          for (const seg of segments) {
+            const clean = this.back.cleanText(seg.text);
+            if (clean.length > 0) {
+              this.ttsArray.push(this.ttsRequest(clean, seg.voice));
+              this.ttsTexts.push(clean);
+              if (swStart) {
+                this.ttsStart = true;
+                swStart = false;
+                this.ttsWait();
+              }
+            }
+          }
+          this.ttsStart = false;
+          return;
+        } else if (segments.length === 1) {
+          inputText = segments[0].text;
+          voice = segments[0].voice;
+        }
+      }
+
+      const cleanInput = this.back.cleanText(inputText);
+      if (this.textSpeakAloud!=cleanInput || this.voiceSpeakAloud!=voice) {
+        this.textSpeakAloud=cleanInput
         this.voiceSpeakAloud=voice
-        this.responseTextToSound= await this.back.text_to_sound(this.back.cleanText(inputText),voice);       
+        this.responseTextToSound= await this.back.text_to_sound(cleanInput,voice);       
         this.isPlayingSound=false
       }  
       else{
         if (this.audio) {
-          this.spokenText = inputText;
+          this.spokenText = cleanInput;
           this.avatarService.setTalking(true);
           this.avatarService.connectAudio(this.audio);
           this.audio.playbackRate = this.playbackSpeed;                 
@@ -806,7 +998,7 @@ export class ConversationComponent implements AfterViewInit, OnDestroy {
           return
         }
       }
-      this.prepareAudio(this.responseTextToSound!, inputText)
+      this.prepareAudio(this.responseTextToSound!, cleanInput)
     }
   }
 

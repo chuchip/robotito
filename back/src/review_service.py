@@ -69,6 +69,8 @@ _TEACHER_SYSTEM_TEMPLATE = (
     "5. Keep replies short and conversational (no more than 3 sentences).\n"
     "6. Focus on the current word only - never hint about other words.\n"
     "7. Do not tell the user to click any button; the app handles that itself.\n"
+    "8. If any part of your reply is in Spanish (such as the Spanish translation or explanation), "
+    "   you MUST enclose that Spanish text inside <SP> and </SP> tags (e.g. <SP>gracias</SP>).\n"
 )
 
 

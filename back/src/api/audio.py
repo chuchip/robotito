@@ -10,8 +10,29 @@ audio_bp = Blueprint('audio', __name__)
 
 logger_=memory.getLogger()
 
-tts_env = os.getenv("TTS")
-if tts_env is not None and tts_env=='gemini':
+tts_env = (os.getenv("TTS") or "").lower()
+if tts_env == 'gemini':
+    language_options = [
+        { "label": "American English", "value": "en-US" },
+        { "label": "British English", "value": "en-GB" },
+        { "label": "Spanish - Spain", "value": "es-ES" },
+    ]
+    _gemini_voices = [
+        ("Kore", "Female"),
+        ("Aoede", "Female"),
+        ("Zephyr", "Female"),
+        ("Leda", "Female"),
+        ("Puck", "Male"),
+        ("Fenrir", "Male"),
+        ("Charon", "Male"),
+        ("Orus", "Male"),
+    ]
+    voice_options = [
+        { "language": lang["value"], "label": name, "gender": gender }
+        for lang in language_options
+        for name, gender in _gemini_voices
+    ]
+elif tts_env == 'google_cloud':
     language_options = [
         { "label": "American English", "value": "en-US" },
         { "label": "British English", "value": "en-GB" },
@@ -111,24 +132,26 @@ async def tts():
     text = data.get('text')
     if not isinstance(text, str):
         return jsonify({'error': 'text must be a string'}), 400
+    import re
+    text = re.sub(r'</?sp>', '', text, flags=re.IGNORECASE)
     uuid=request.headers.get("uuid")
     voice_name=memory.getMemory(uuid).getAudioData().voice_name
     if data.get('voice_name') is not None:        
         voice_name = data.get('voice_name') if data.get('voice_name') != '' else voice_name
     audioData=memory.getMemory(uuid).getAudioData()
     if not text.strip():
-        return Response(None, mimetype='audio/webm')
+        return Response(None, mimetype='audio/wav')
     #logging.info(f"In tts {text}")
     # Unique key per request so concurrent TTS calls for the same user
     # do not overwrite each other's output file.
     file_key = f"{uuid}_{uuid_lib.uuid4().hex}"
-    webm_file = await asyncio.to_thread(
+    wav_file = await asyncio.to_thread(
         ai.getAudioFromText, text, audioData, file_key, voice_name
     )
 
     async def generate():
         try:
-            file = await asyncio.to_thread(open, webm_file, 'rb')
+            file = await asyncio.to_thread(open, wav_file, 'rb')
             try:
                 while True:
                     chunk = await asyncio.to_thread(file.read, 1024 * 1024)
@@ -139,11 +162,11 @@ async def tts():
                 await asyncio.to_thread(file.close)
         finally:
             try:
-                await asyncio.to_thread(os.remove, webm_file)
+                await asyncio.to_thread(os.remove, wav_file)
             except OSError as exc:
-                logger_.warning(f"Could not remove tts output {webm_file}: {exc}")
+                logger_.warning(f"Could not remove tts output {wav_file}: {exc}")
 
-    return Response(generate(), mimetype='audio/webm')  # Set proper MIME type  
+    return Response(generate(), mimetype='audio/wav')  # WAV: no ffmpeg needed, all browsers support it
 
 @audio_bp.route('/language', methods=['POST'])
 async def set_language(): 

@@ -44,6 +44,9 @@ export class SettingsComponent {
   @Input() swRatingEnabled = true;
   @Output() swRatingEnabledChange = new EventEmitter<boolean>();
 
+  @Input() swSpanishVoice = false;
+  @Output() swSpanishVoiceChange = new EventEmitter<boolean>();
+
   @Input() playbackSpeed = 1;
   @Output() playbackSpeedChange = new EventEmitter<number>();
 

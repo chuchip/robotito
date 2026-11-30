@@ -185,15 +185,25 @@ async def call_llm(state):
                 "For a specific subject or time period, pass the relevant topic or timeframe."
             )
 
+        spanish_rule = (
+            "\n\nIMPORTANT LANGUAGE INSTRUCTION:\n"
+            "If any part of your answer is in Spanish (such as translations, explanations, examples, or words in Spanish), "
+            "you MUST enclose all Spanish text inside <SP> and </SP> tags (for example: <SP>Buenos días</SP> or "
+            "'In Spanish, you say <SP>gracias</SP>'). Never leave Spanish words or sentences outside <SP></SP> tags, "
+            "and do not put English or other languages inside <SP></SP> tags."
+        )
+        context_text = f"{context_text}{spanish_rule}".strip()
+
         chat_prompt = prompt.format_messages(
             system_msg=context_text,
             context=[],
             msgs=msgs,
             question=question,
         )
-        _logger.debug(f"LLM Context: {context_text}\n Question: {question}")
+        # _logger.debug(f"LLM Context: {context_text}\n Question: {question}")
 
-        # Attempt tool-calling if MCP tools are available
+        # Attempt tool-calling if MCP tools are available (streaming tokens
+        # immediately so TTS and the UI don't wait for the full response).
         executed_tool = False
         if mcp_tools and hasattr(_client_text, "bind_tools"):
             try:
@@ -203,15 +213,40 @@ async def call_llm(state):
                 tool_rounds = 0
 
                 while True:
-                    ai_response = await tool_client.ainvoke(new_messages)
-                    tool_calls = getattr(ai_response, "tool_calls", []) or []
+                    ai_response = None
+                    round_yielded = False
+                    async for chunk in tool_client.astream(new_messages):
+                        ai_response = chunk if ai_response is None else ai_response + chunk
+                        text = _chunk_to_text(chunk.content)
+                        if text:
+                            executed_tool = True
+                            round_yielded = True
+                            yield text
+
+                    tool_calls = (getattr(ai_response, "tool_calls", []) or []) if ai_response is not None else []
 
                     if not tool_calls:
-                        # Model didn't call any tools; return its direct response.
-                        executed_tool = True
-                        direct_text = _chunk_to_text(ai_response.content)
-                        if direct_text:
-                            yield direct_text
+                        if round_yielded:
+                            break
+                        # Some Ollama templates return empty output after a ToolMessage;
+                        # fall back to a plain HumanMessage summary when tools ran.
+                        if tool_rounds > 0 and tool_results:
+                            yielded_any = False
+                            try:
+                                tool_summary = "\n".join(str(result) for result in tool_results)
+                                followup_prompt = list(chat_prompt) + [
+                                    HumanMessage(content=f"Tool results: {tool_summary}. Please answer the original question concisely using these results.")
+                                ]
+                                async for chunk in _client_text.astream(followup_prompt):
+                                    text = _chunk_to_text(chunk.content)
+                                    if text:
+                                        yielded_any = True
+                                        yield text
+                            except Exception as err:
+                                _logger.warning("Error streaming prompt follow-up: %s", err)
+                            if not yielded_any:
+                                _logger.info("Yielding direct tool result fallback")
+                                yield f"The result is {tool_results[-1]}."
                         break
 
                     executed_tool = True
@@ -247,7 +282,6 @@ async def call_llm(state):
                     except Exception as err:
                         _logger.warning("Error streaming final answer after MCP tool limit: %s", err)
 
-                    # Some Ollama templates do not support the ToolMessage role.
                     if not yielded_any:
                         try:
                             tool_summary = "\n".join(str(result) for result in tool_results)
@@ -268,7 +302,6 @@ async def call_llm(state):
                     break
             except Exception as e:
                 _logger.warning("MCP tool execution check failed, falling back to direct stream: %s", e)
-                executed_tool = False
 
         if not executed_tool:
             if _model_api == 'ollama':            

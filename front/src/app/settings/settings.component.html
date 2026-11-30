@@ -40,6 +40,13 @@
         <span>Auto-rate</span>
       </label>
 
+      <label class="check-option">
+        <input type="checkbox" [ngModel]="swSpanishVoice"
+          (ngModelChange)="swSpanishVoice = $event; swSpanishVoiceChange.emit($event)"
+          matTooltip="Switch TTS engine/voice between English and Spanish for text in <SP> tags">
+        <span>EN/ES voice switch</span>
+      </label>
+
       <label class="field">
         <span class="field__label">Max. length answers</span>
         <input class="field__input field__input--narrow" #inputMaxLengthAnswer type="number"

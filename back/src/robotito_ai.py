@@ -115,7 +115,7 @@ else:
     # Override the Gemini model with the GEMINI_MODEL env var. Defaults to the
     # current best price/performance "Flash-Lite" tier; set to e.g.
     # "gemini-3-flash-preview" or "gemini-2.5-flash" to A/B test.
-    gemini_model = os.getenv("GEMINI_MODEL") or "gemini-3.1-flash-lite"
+    gemini_model = os.getenv("GEMINI_MODEL") or "gemini-3.5-flash-lite"
     # Optional "smart" model used only for heavy structured chains (memory
     # extraction, vocabulary review grading). Costs more per call but runs
     # rarely. Defaults to the same as GEMINI_MODEL — set GEMINI_MODEL_SMART
@@ -140,6 +140,8 @@ if tts == "kokoro":
     tts = "kokoro"
 elif tts == "gemini":
     tts = "gemini"
+elif tts == "google_cloud":
+    tts = "google_cloud"
     textToSpeech = texttospeech.TextToSpeechClient()
 else:
     tts = "openai"
@@ -151,6 +153,8 @@ if stt == "openai":
     speechToText = OpenAI()
 elif stt == "gemini":
     stt = "gemini"
+elif stt == "google_cloud":
+    stt = "google_cloud"
     speechToText = speech.SpeechClient()
 else:
     stt = "local"

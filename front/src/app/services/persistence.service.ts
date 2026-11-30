@@ -15,12 +15,22 @@ export class PersistenceService {
     this._swRatingEnabled = v;
     try { localStorage.setItem('rbt_rating_enabled', v ? '1' : '0'); } catch {}
   }
+  private _swSpanishVoice = false;
+  get swSpanishVoice(): boolean { return this._swSpanishVoice; }
+  set swSpanishVoice(v: boolean) {
+    this._swSpanishVoice = v;
+    try { localStorage.setItem('rbt_spanish_voice', v ? '1' : '0'); } catch {}
+  }
 
   constructor() {
     this.uuid = this.generateUuid();
     try {
       const ratingEnabled = localStorage.getItem('rbt_rating_enabled');
       if (ratingEnabled !== null) this._swRatingEnabled = ratingEnabled === '1';
+    } catch {}
+    try {
+      const spanishVoice = localStorage.getItem('rbt_spanish_voice');
+      if (spanishVoice !== null) this._swSpanishVoice = spanishVoice === '1';
     } catch {}
    }
   setAuthorization(authorization: string) {

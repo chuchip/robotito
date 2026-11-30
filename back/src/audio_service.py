@@ -12,6 +12,7 @@ _stt: str = "gemini"
 _tts: str = "gemini"
 _local_whisper = None
 _logger: logging.Logger = logging.getLogger(__name__)
+_kokoro_pipelines: dict = {}
 
 
 def init(stt: str, tts: str, local_whisper=None, logger: logging.Logger = None):
@@ -36,6 +37,9 @@ def getTextFromAudio(audioData: memory.AudioData, filepath):
             generate_kwargs={"language": language_whisper},
         )['text']
     if _stt == "gemini":
+        import sound_gemini
+        return sound_gemini.getTextFromAudio(audioData, filepath)
+    if _stt == "google_cloud":
         import sound_google
         return sound_google.getTextFromAudio(audioData, filepath)
     import sound_openai
@@ -46,13 +50,32 @@ def getAudioFromKokoro(text, audioData, uuid, voice_name: str = ""):
     import soundfile as sf
     import numpy as np
     import os
-    import subprocess
     if voice_name == "":
         voice_name = audioData.voice_name
-    if audioData.kpipeline is None:
+
+    target_lang = audioData.language
+    if voice_name and len(voice_name) > 1 and voice_name[0] in ('a', 'b', 'e', 'j', 'z') and voice_name[1] in ('f', 'm'):
+        target_lang = voice_name[0]
+
+    global _kokoro_pipelines
+    if audioData.kpipeline is not None and not _kokoro_pipelines:
+        lang_code = {'en-EU': 'a', 'en-GB': 'b', 'es-ES': 'e'}.get(audioData.language, audioData.language)
+        _kokoro_pipelines[lang_code] = audioData.kpipeline
+
+    if target_lang not in _kokoro_pipelines:
         from kokoro import KPipeline
-        audioData.kpipeline = KPipeline(lang_code=audioData.language)
-    generator = audioData.kpipeline(
+        _kokoro_pipelines[target_lang] = KPipeline(lang_code=target_lang)
+    pipeline = _kokoro_pipelines[target_lang]
+
+    # Sanitize text before passing to Kokoro/espeak. Newlines cause espeak to
+    # produce more output lines than input lines, triggering a RuntimeError in
+    # phonemizer's words_mismatch check.
+    import re as _re
+    text = _re.sub(r'[\r\n]+', ' ', text)
+    text = _re.sub(r'[^\S ]+', ' ', text)
+    text = text.strip()
+
+    generator = pipeline(
         text,
         voice=voice_name,
         speed=1,
@@ -68,30 +91,17 @@ def getAudioFromKokoro(text, audioData, uuid, voice_name: str = ""):
     if total is None or np.asarray(total).size == 0:
         raise ValueError("Kokoro produced no audio for the input text")
     wav_file = f"audio/{uuid}-tts.wav"
-    webm_file = f"audio/{uuid}-tts.webm"
     sf.write(wav_file, total, 24000)
-    command = [
-        'ffmpeg', "-y",
-        '-i', wav_file,
-        '-c:a', 'libopus',
-        webm_file,
-    ]
-    try:
-        subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
-    except subprocess.TimeoutExpired:
-        _logger.error(f"ffmpeg conversion timed out after 10s for {wav_file}")
-    finally:
-        try:
-            os.remove(wav_file)
-        except OSError as exc:
-            _logger.warning(f"Could not remove kokoro wav {wav_file}: {exc}")
-    return webm_file
+    return wav_file
 
 
 def getAudioFromText(text, audioData, uuid, voice_name):
     if _tts == "kokoro":
         return getAudioFromKokoro(text, audioData, uuid, voice_name)
     if _tts == "gemini":
+        import sound_gemini
+        return sound_gemini.getAudioFromText(audioData, text, uuid, voice_name)
+    if _tts == "google_cloud":
         import sound_google
         return sound_google.getAudioFromText(audioData, text, uuid, voice_name)
     import sound_openai

@@ -326,10 +326,12 @@ async getLastUser(): Promise<any> {
   } 
   cleanText(text:string):string
   {   
+    if (!text) return '';
+    const stripped = text.replace(/<\/?sp>/gi, '');
     const caracteresPermitidos = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ñáéíóúüÁÉÍÓÚÜ .,’\'"?!¿:-—()';
     let textoLimpio = '';
 
-    for (const char of text) {
+    for (const char of stripped) {
       if (caracteresPermitidos.includes(char)) {
         textoLimpio += char;
       }
