@@ -32,7 +32,7 @@ export class ApiBackService {
     // LLM streaming requires reading chunks as they arrive via ReadableStream.
     return await fetch(`${this.backendUrl}/send-question`, {
       method: 'POST',
-      body: JSON.stringify({ text }),
+      body: JSON.stringify({ text, sw_spanish_voice: this.persistence.swSpanishVoice }),
       headers: this.getAuthHeaders(),
     });
   }

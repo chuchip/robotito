@@ -185,14 +185,25 @@ async def call_llm(state):
                 "For a specific subject or time period, pass the relevant topic or timeframe."
             )
 
-        spanish_rule = (
-            "\n\nIMPORTANT LANGUAGE INSTRUCTION:\n"
-            "If any part of your answer is in Spanish (such as translations, explanations, examples, or words in Spanish), "
-            "you MUST enclose all Spanish text inside <SP> and </SP> tags (for example: <SP>Buenos días</SP> or "
-            "'In Spanish, you say <SP>gracias</SP>'). Never leave Spanish words or sentences outside <SP></SP> tags, "
-            "and do not put English or other languages inside <SP></SP> tags."
+        audio_data = memoryData.getAudioData()
+        user_lang = str(getattr(audio_data, "language", "") or "").lower()
+        user_voice = str(getattr(audio_data, "voice_name", "") or "").lower()
+        is_spanish_voice = (
+            user_lang == "e"
+            or user_lang.startswith("es")
+            or user_voice.startswith(("es-", "ef_", "em_"))
         )
-        context_text = f"{context_text}{spanish_rule}".strip()
+
+        if state.get("sw_spanish_voice") and not is_spanish_voice:
+            spanish_rule = (
+                "\n\nIMPORTANT LANGUAGE INSTRUCTION:\n"
+                "Enclose ONLY actual Spanish words or sentences inside <SP> and </SP> tags so they are read with a Spanish voice.\n"
+                "- NEVER put English words inside <SP></SP> tags, even when highlighting, quoting, or teaching English vocabulary (use bold **word** or quotes for English words instead).\n"
+                "- If your answer contains no Spanish at all, do NOT use <SP></SP> tags.\n"               
+            )
+            context_text = f"{context_text}{spanish_rule}".strip()
+        else:
+            context_text = context_text.strip()
 
         chat_prompt = prompt.format_messages(
             system_msg=context_text,

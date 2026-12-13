@@ -21,7 +21,7 @@ interface EyeParts {
   side: number;
 }
 
-type EmotionName = 'neutral' | 'feliz' | 'triste' | 'enfadado' | 'sorpresa' | 'miedo';
+type EmotionName = 'neutral' | 'feliz' | 'triste' |  'sorpresa' | 'miedo';
 
 interface Expression {
   brow: number;
@@ -41,7 +41,6 @@ const EXPRESSIONS: Record<EmotionName, Expression> = {
   neutral: { brow: 0, tilt: 0, eye: 0.86, smile: 0.12, cheek: 0, mouthOpen: 0 },
   feliz: { brow: 0.35, tilt: -0.1, eye: 0.95, smile: 1, cheek: 0.7, mouthOpen: 0.4 },
   triste: { brow: 0.1, tilt: -0.9, eye: 0.62, smile: -0.85, cheek: 0, mouthOpen: 0 },
-  enfadado: { brow: -0.45, tilt: 0.95, eye: 0.78, smile: -0.55, cheek: 0, mouthOpen: 0 },
   sorpresa: { brow: 1, tilt: 0, eye: 1, smile: 0, cheek: 0, mouthOpen: 0.5 },
   miedo: { brow: 0.7, tilt: -0.8, eye: 1, smile: -0.4, cheek: 0, mouthOpen: 0.15 },
 };
@@ -54,11 +53,7 @@ const EMOTION_WORDS: Record<Exclude<EmotionName, 'neutral'>, [string, string]> =
   triste: [
     'sad sorry miss* alone lonely cry* tears lost lose loss hurt pain* gone empty tired sigh unhappy poor regret* grief disappoint* bad worse worst awful',
     'heartbroken devastat* depress* miserable mourn* funeral tragic* hopeless terrible horrible',
-  ],
-  enfadado: [
-    'angry mad annoy* upset rude stupid idiot* wrong blame* fight* shout* yell* ugly enough liar disgust*',
-    'furious rage* hate* hell damn* outrag* livid',
-  ],
+  ], 
   miedo: [
     'afraid scared fear* worr* nervous anxious danger* threat* panic* creep* shake shaking dark',
     'terrified horror* nightmare* scream* dread*',
@@ -89,14 +84,13 @@ const EMOTION_COLORS: Record<EmotionName, number> = {
   neutral: 0x4fe3ff,
   feliz: 0x5cffa0,
   triste: 0x4f8cff,
-  enfadado: 0xff4a3a,
   sorpresa: 0xffe96a,
   miedo: 0xb27cff,
 };
 
 function scoreSentence(sentence: string): EmotionResult {
   const scores: Record<Exclude<EmotionName, 'neutral'>, number> = {
-    feliz: 0, triste: 0, enfadado: 0, miedo: 0, sorpresa: 0,
+    feliz: 0, triste: 0,  miedo: 0, sorpresa: 0,
   };
   const tokens = sentence.replace(/[’]/g, "'").match(/[A-Za-z']+/g) ?? [];
   tokens.forEach((token, index) => {

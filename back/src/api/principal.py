@@ -70,7 +70,8 @@ async def send_question():
        return ""
     
     msg_graph={"message": question,               
-                "uuid": uuid}     
+                "uuid": uuid,
+                "sw_spanish_voice": bool(data.get('sw_spanish_voice', False))}     
     
     return Response(generate(msg_graph), mimetype='text/plain')
 
